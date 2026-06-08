@@ -19,6 +19,7 @@ import { requireText } from "@/lib/validators";
 const initialLoanForm = {
   nome_usuario: "",
   livro_id: "",
+  data_prevista_devolucao: "",
 };
 
 const initialReturnForm = {
@@ -93,14 +94,24 @@ export default function EmprestimosPage() {
         listPendingReservations(),
       ]);
 
-      const booksData = Array.isArray(booksResponse?.data) ? booksResponse.data : [];
-      const allBooksData = Array.isArray(allBooksResponse?.data) ? allBooksResponse.data : [];
-      const openLoansData = Array.isArray(openLoansResponse?.data) ? openLoansResponse.data : [];
-      const pendingReservationsData = Array.isArray(pendingReservationsResponse?.data)
+      const booksData = Array.isArray(booksResponse?.data)
+        ? booksResponse.data
+        : [];
+      const allBooksData = Array.isArray(allBooksResponse?.data)
+        ? allBooksResponse.data
+        : [];
+      const openLoansData = Array.isArray(openLoansResponse?.data)
+        ? openLoansResponse.data
+        : [];
+      const pendingReservationsData = Array.isArray(
+        pendingReservationsResponse?.data
+      )
         ? pendingReservationsResponse.data
         : [];
 
-      const unavailableBooksData = allBooksData.filter((book) => book.disponivel === false);
+      const unavailableBooksData = allBooksData.filter(
+        (book) => book.disponivel === false
+      );
 
       setAvailableBooks(booksData);
       setUnavailableBooks(unavailableBooksData);
@@ -111,6 +122,7 @@ export default function EmprestimosPage() {
         if (prev.livro_id && booksData.some((book) => book.id === prev.livro_id)) {
           return prev;
         }
+
         return {
           ...prev,
           livro_id: booksData[0]?.id || "",
@@ -124,6 +136,7 @@ export default function EmprestimosPage() {
         ) {
           return prev;
         }
+
         return {
           ...prev,
           emprestimo_id: openLoansData[0]?.id || "",
@@ -137,6 +150,7 @@ export default function EmprestimosPage() {
         ) {
           return prev;
         }
+
         return {
           ...prev,
           livro_id: unavailableBooksData[0]?.id || "",
@@ -162,6 +176,9 @@ export default function EmprestimosPage() {
 
     const nome_usuario = requireText(loanForm.nome_usuario);
     const livro_id = requireText(loanForm.livro_id);
+    const data_prevista_devolucao = requireText(
+      loanForm.data_prevista_devolucao
+    );
 
     if (!nome_usuario || !livro_id) {
       setResult({
@@ -172,8 +189,17 @@ export default function EmprestimosPage() {
       return;
     }
 
+    const payload = {
+      nome_usuario,
+      livro_id,
+    };
+
+    if (data_prevista_devolucao) {
+      payload.data_prevista_devolucao = data_prevista_devolucao;
+    }
+
     const response = await runWithFeedback("create-loan", () =>
-      createLoan({ nome_usuario, livro_id })
+      createLoan(payload)
     );
 
     if (response?.success) {
@@ -187,6 +213,7 @@ export default function EmprestimosPage() {
     event.preventDefault();
 
     const emprestimo_id = requireText(returnForm.emprestimo_id);
+
     if (!emprestimo_id) {
       setResult({
         ok: false,
@@ -271,12 +298,16 @@ export default function EmprestimosPage() {
       <header className="hero-panel">
         <span className="kicker">Modulo de emprestimos</span>
         <h1>Operacoes de Circulacao</h1>
-        <p>Registre retiradas, devolucoes e reservas de livros indisponiveis.</p>
+        <p>
+          Registre retiradas, devolucoes, datas de prazo e reservas de livros
+          indisponiveis.
+        </p>
       </header>
 
       <main className="layout-grid">
         <section className="surface-card">
           <h2>Registrar emprestimo</h2>
+
           <form className="form-grid" onSubmit={onCreateLoan}>
             <label>
               Nome do usuario
@@ -284,7 +315,10 @@ export default function EmprestimosPage() {
                 type="text"
                 value={loanForm.nome_usuario}
                 onChange={(event) =>
-                  setLoanForm((prev) => ({ ...prev, nome_usuario: event.target.value }))
+                  setLoanForm((prev) => ({
+                    ...prev,
+                    nome_usuario: event.target.value,
+                  }))
                 }
                 required
               />
@@ -295,7 +329,10 @@ export default function EmprestimosPage() {
               <select
                 value={loanForm.livro_id}
                 onChange={(event) =>
-                  setLoanForm((prev) => ({ ...prev, livro_id: event.target.value }))
+                  setLoanForm((prev) => ({
+                    ...prev,
+                    livro_id: event.target.value,
+                  }))
                 }
                 required
                 disabled={busyAction === "load-sources" || availableBooks.length === 0}
@@ -312,16 +349,33 @@ export default function EmprestimosPage() {
               </select>
             </label>
 
+            <label>
+              Data prevista de devolucao
+              <input
+                type="date"
+                value={loanForm.data_prevista_devolucao}
+                onChange={(event) =>
+                  setLoanForm((prev) => ({
+                    ...prev,
+                    data_prevista_devolucao: event.target.value,
+                  }))
+                }
+              />
+            </label>
+
             <button
               className="action-button"
               type="submit"
               disabled={busyAction === "create-loan" || availableBooks.length === 0}
             >
-              {busyAction === "create-loan" ? "Registrando..." : "Registrar emprestimo"}
+              {busyAction === "create-loan"
+                ? "Registrando..."
+                : "Registrar emprestimo"}
             </button>
           </form>
 
           <h2 style={{ marginTop: 22 }}>Registrar devolucao</h2>
+
           <form className="form-grid" onSubmit={onReturnLoan}>
             <label>
               Emprestimo em aberto
@@ -341,7 +395,8 @@ export default function EmprestimosPage() {
                 ) : (
                   openLoans.map((loan) => (
                     <option key={loan.id} value={loan.id}>
-                      {loan.nome_usuario} - {loan.livro_titulo || "Livro nao identificado"}
+                      {loan.nome_usuario} -{" "}
+                      {loan.livro_titulo || "Livro nao identificado"}
                     </option>
                   ))
                 )}
@@ -353,11 +408,14 @@ export default function EmprestimosPage() {
               type="submit"
               disabled={busyAction === "return-loan" || openLoans.length === 0}
             >
-              {busyAction === "return-loan" ? "Registrando..." : "Confirmar devolucao"}
+              {busyAction === "return-loan"
+                ? "Registrando..."
+                : "Confirmar devolucao"}
             </button>
           </form>
 
           <h2 style={{ marginTop: 22 }}>Reservar livro indisponivel</h2>
+
           <form className="form-grid" onSubmit={onCreateReservation}>
             <label>
               Nome do usuario
@@ -385,7 +443,9 @@ export default function EmprestimosPage() {
                   }))
                 }
                 required
-                disabled={busyAction === "load-sources" || unavailableBooks.length === 0}
+                disabled={
+                  busyAction === "load-sources" || unavailableBooks.length === 0
+                }
               >
                 {unavailableBooks.length === 0 ? (
                   <option value="">Nenhum livro indisponivel</option>
@@ -406,7 +466,9 @@ export default function EmprestimosPage() {
                 busyAction === "create-reservation" || unavailableBooks.length === 0
               }
             >
-              {busyAction === "create-reservation" ? "Reservando..." : "Criar reserva"}
+              {busyAction === "create-reservation"
+                ? "Reservando..."
+                : "Criar reserva"}
             </button>
           </form>
 
@@ -419,6 +481,7 @@ export default function EmprestimosPage() {
 
         <section className="surface-card">
           <h2>Emprestimos atuais</h2>
+
           <p className="helper-text">
             Atualize para verificar o status dos registros no servico.
           </p>
@@ -437,7 +500,9 @@ export default function EmprestimosPage() {
             disabled={busyAction === "load-sources"}
             style={{ marginLeft: 8 }}
           >
-            {busyAction === "load-sources" ? "Sincronizando..." : "Atualizar seletores"}
+            {busyAction === "load-sources"
+              ? "Sincronizando..."
+              : "Atualizar seletores"}
           </button>
 
           <div className="list-wrap" aria-live="polite">
@@ -448,8 +513,29 @@ export default function EmprestimosPage() {
                   key={loan.id || `${loan.livro_id}-${loan.nome_usuario}`}
                 >
                   <h3>{loan.nome_usuario || "Usuario nao informado"}</h3>
+
                   <p>Livro: {loan.livro_titulo || "Livro nao identificado"}</p>
-                  <span className="pill">{loan.status || "status indisponivel"}</span>
+
+                  <p>
+                    Data do emprestimo:{" "}
+                    {loan.data_emprestimo || "Nao informada"}
+                  </p>
+
+                  <p>
+                    Previsao de devolucao:{" "}
+                    {loan.data_prevista_devolucao || "Nao informada"}
+                  </p>
+
+                  <p>
+                    Data de devolucao:{" "}
+                    {loan.data_devolucao
+                      ? loan.data_devolucao
+                      : "Ainda nao devolvido"}
+                  </p>
+
+                  <span className="pill">
+                    {loan.status || "status indisponivel"}
+                  </span>
                 </article>
               ))
             ) : (
@@ -458,6 +544,7 @@ export default function EmprestimosPage() {
           </div>
 
           <h2 style={{ marginTop: 28 }}>Reservas pendentes</h2>
+
           <p className="helper-text">
             Reservas criadas para livros que estavam indisponiveis.
           </p>
@@ -467,11 +554,26 @@ export default function EmprestimosPage() {
               pendingReservations.map((reservation) => (
                 <article
                   className="list-item"
-                  key={reservation.id || `${reservation.livro_id}-${reservation.nome_usuario}`}
+                  key={
+                    reservation.id ||
+                    `${reservation.livro_id}-${reservation.nome_usuario}`
+                  }
                 >
                   <h3>{reservation.nome_usuario || "Usuario nao informado"}</h3>
-                  <p>Livro: {reservation.livro_titulo || "Livro nao identificado"}</p>
-                  <span className="pill">{reservation.status || "status indisponivel"}</span>
+
+                  <p>
+                    Livro:{" "}
+                    {reservation.livro_titulo || "Livro nao identificado"}
+                  </p>
+
+                  <p>
+                    Criada em:{" "}
+                    {reservation.criado_em || "Data nao informada"}
+                  </p>
+
+                  <span className="pill">
+                    {reservation.status || "status indisponivel"}
+                  </span>
 
                   <button
                     className="ghost-button"

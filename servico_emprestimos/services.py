@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -15,6 +16,8 @@ STATUS_DEVOLVIDO = "DEVOLVIDO"
 
 STATUS_RESERVA_PENDENTE = "PENDENTE"
 STATUS_RESERVA_CANCELADA = "CANCELADA"
+
+DEFAULT_LOAN_DAYS = 7
 
 REQUIRED_FIELDS = ("nome_usuario", "livro_id")
 
@@ -28,17 +31,29 @@ def init_db(db_path: str) -> None:
                 nome_usuario TEXT NOT NULL,
                 livro_id TEXT NOT NULL,
                 livro_titulo TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL
+                status TEXT NOT NULL,
+                data_emprestimo TEXT NOT NULL DEFAULT '',
+                data_prevista_devolucao TEXT NOT NULL DEFAULT '',
+                data_devolucao TEXT NOT NULL DEFAULT ''
             )
             """)
 
         columns = {
             row[1] for row in conn.execute("PRAGMA table_info(emprestimos)").fetchall()
         }
-        if "livro_titulo" not in columns:
-            conn.execute(
-                "ALTER TABLE emprestimos ADD COLUMN livro_titulo TEXT NOT NULL DEFAULT ''"
-            )
+
+        missing_columns = {
+            "livro_titulo": "TEXT NOT NULL DEFAULT ''",
+            "data_emprestimo": "TEXT NOT NULL DEFAULT ''",
+            "data_prevista_devolucao": "TEXT NOT NULL DEFAULT ''",
+            "data_devolucao": "TEXT NOT NULL DEFAULT ''",
+        }
+
+        for column_name, column_definition in missing_columns.items():
+            if column_name not in columns:
+                conn.execute(
+                    f"ALTER TABLE emprestimos ADD COLUMN {column_name} {column_definition}"
+                )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS reservas (
@@ -78,6 +93,41 @@ def validate_reservation_payload(payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _today_iso() -> str:
+    """Return the current date in ISO format."""
+    return date.today().isoformat()
+
+
+def _validate_iso_date(value: str, field_name: str) -> str:
+    """Validate a date in YYYY-MM-DD format."""
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"{field_name} invalida. Use o formato AAAA-MM-DD.") from exc
+    return value
+
+
+def _get_expected_return_date(payload: Dict[str, Any], loan_date: str) -> str:
+    """Return the expected return date from payload or calculate a default date."""
+    raw_value = str(payload.get("data_prevista_devolucao") or "").strip()
+
+    if raw_value:
+        expected_date = _validate_iso_date(
+            raw_value, "Data prevista de devolucao")
+    else:
+        expected_date = (
+            date.fromisoformat(loan_date) + timedelta(days=DEFAULT_LOAN_DAYS)
+        ).isoformat()
+
+    if date.fromisoformat(expected_date) < date.fromisoformat(loan_date):
+        raise ValueError(
+            "Data prevista de devolucao nao pode ser anterior a data do emprestimo."
+        )
+
+    return expected_date
+
+
 def _row_to_loan(row: sqlite3.Row) -> Loan:
     return Loan(
         id=row["id"],
@@ -85,6 +135,9 @@ def _row_to_loan(row: sqlite3.Row) -> Loan:
         livro_id=row["livro_id"],
         livro_titulo=row["livro_titulo"],
         status=row["status"],
+        data_emprestimo=row["data_emprestimo"],
+        data_prevista_devolucao=row["data_prevista_devolucao"],
+        data_devolucao=row["data_devolucao"],
     )
 
 
@@ -102,7 +155,8 @@ def _row_to_reservation(row: sqlite3.Row) -> Reservation:
 def list_loans(db_path: str) -> List[Loan]:
     """Return all loans."""
     with _get_connection(db_path) as conn:
-        rows = conn.execute("SELECT * FROM emprestimos ORDER BY id ASC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM emprestimos ORDER BY id ASC").fetchall()
     return [_row_to_loan(row) for row in rows]
 
 
@@ -171,7 +225,8 @@ def _fetch_book(catalog_url: str, book_id: str) -> Dict[str, Any]:
 
     payload = response.json()
     if not payload.get("success"):
-        raise ValueError(payload.get("message") or "Falha ao consultar o catalogo.")
+        raise ValueError(payload.get("message")
+                         or "Falha ao consultar o catalogo.")
 
     data = payload.get("data")
     if not isinstance(data, dict):
@@ -188,7 +243,8 @@ def _update_book_availability(catalog_url: str, book_id: str, disponivel: bool) 
             timeout=4,
         )
     except requests.RequestException as exc:
-        raise ValueError("Falha ao atualizar disponibilidade no catalogo.") from exc
+        raise ValueError(
+            "Falha ao atualizar disponibilidade no catalogo.") from exc
 
     if not response.ok:
         raise ValueError("Falha ao atualizar disponibilidade no catalogo.")
@@ -196,7 +252,8 @@ def _update_book_availability(catalog_url: str, book_id: str, disponivel: bool) 
     payload = response.json()
     if not payload.get("success"):
         raise ValueError(
-            payload.get("message") or "Falha ao atualizar disponibilidade no catalogo."
+            payload.get(
+                "message") or "Falha ao atualizar disponibilidade no catalogo."
         )
 
 
@@ -210,6 +267,10 @@ def create_loan(db_path: str, payload: Dict[str, Any], catalog_url: str) -> Loan
     nome_usuario = str(payload["nome_usuario"]).strip()
     livro_id = str(payload["livro_id"]).strip()
     status = STATUS_EMPRESTADO
+    data_emprestimo = _today_iso()
+    data_prevista_devolucao = _get_expected_return_date(
+        payload, data_emprestimo)
+    data_devolucao = ""
 
     book = _fetch_book(catalog_url, livro_id)
     livro_titulo = str(book.get("titulo", "")).strip()
@@ -221,10 +282,28 @@ def create_loan(db_path: str, payload: Dict[str, Any], catalog_url: str) -> Loan
     with _get_connection(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO emprestimos (id, nome_usuario, livro_id, livro_titulo, status)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO emprestimos (
+                id,
+                nome_usuario,
+                livro_id,
+                livro_titulo,
+                status,
+                data_emprestimo,
+                data_prevista_devolucao,
+                data_devolucao
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (loan_id, nome_usuario, livro_id, livro_titulo, status),
+            (
+                loan_id,
+                nome_usuario,
+                livro_id,
+                livro_titulo,
+                status,
+                data_emprestimo,
+                data_prevista_devolucao,
+                data_devolucao,
+            ),
         )
         conn.commit()
 
@@ -242,6 +321,9 @@ def create_loan(db_path: str, payload: Dict[str, Any], catalog_url: str) -> Loan
         livro_id=livro_id,
         livro_titulo=livro_titulo,
         status=status,
+        data_emprestimo=data_emprestimo,
+        data_prevista_devolucao=data_prevista_devolucao,
+        data_devolucao=data_devolucao,
     )
 
 
@@ -258,9 +340,11 @@ def return_loan(db_path: str, loan_id: str, catalog_url: str) -> Loan:
         if loan.status == STATUS_DEVOLVIDO:
             raise ValueError("Emprestimo ja devolvido.")
 
+        data_devolucao = _today_iso()
+
         conn.execute(
-            "UPDATE emprestimos SET status = ? WHERE id = ?",
-            (STATUS_DEVOLVIDO, loan_id),
+            "UPDATE emprestimos SET status = ?, data_devolucao = ? WHERE id = ?",
+            (STATUS_DEVOLVIDO, data_devolucao, loan_id),
         )
         conn.commit()
 
@@ -269,8 +353,8 @@ def return_loan(db_path: str, loan_id: str, catalog_url: str) -> Loan:
     except ValueError:
         with _get_connection(db_path) as conn:
             conn.execute(
-                "UPDATE emprestimos SET status = ? WHERE id = ?",
-                (STATUS_EMPRESTADO, loan_id),
+                "UPDATE emprestimos SET status = ?, data_devolucao = ? WHERE id = ?",
+                (STATUS_EMPRESTADO, "", loan_id),
             )
             conn.commit()
         raise
@@ -281,6 +365,9 @@ def return_loan(db_path: str, loan_id: str, catalog_url: str) -> Loan:
         livro_id=loan.livro_id,
         livro_titulo=loan.livro_titulo,
         status=STATUS_DEVOLVIDO,
+        data_emprestimo=loan.data_emprestimo,
+        data_prevista_devolucao=loan.data_prevista_devolucao,
+        data_devolucao=data_devolucao,
     )
 
 
@@ -302,7 +389,8 @@ def create_reservation(
         raise ValueError("Resposta invalida do catalogo.")
 
     if bool(book.get("disponivel", False)):
-        raise ValueError("Livro disponivel para emprestimo. Nao e necessario reservar.")
+        raise ValueError(
+            "Livro disponivel para emprestimo. Nao e necessario reservar.")
 
     with _get_connection(db_path) as conn:
         existing = conn.execute(
@@ -316,7 +404,8 @@ def create_reservation(
         ).fetchone()
 
         if existing:
-            raise ValueError("Usuario ja possui reserva pendente para este livro.")
+            raise ValueError(
+                "Usuario ja possui reserva pendente para este livro.")
 
         conn.execute(
             """

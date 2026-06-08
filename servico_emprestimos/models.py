@@ -15,6 +15,9 @@ class Loan:
     livro_id: str
     livro_titulo: str
     status: str
+    data_emprestimo: str
+    data_prevista_devolucao: str
+    data_devolucao: str
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert the loan to a JSON-serializable dictionary."""
@@ -24,6 +27,9 @@ class Loan:
             "livro_id": self.livro_id,
             "livro_titulo": self.livro_titulo,
             "status": self.status,
+            "data_emprestimo": self.data_emprestimo,
+            "data_prevista_devolucao": self.data_prevista_devolucao,
+            "data_devolucao": self.data_devolucao,
         }
 
 

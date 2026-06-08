@@ -307,3 +307,137 @@ def test_duplicate_pending_reservation_fails(tmp_path, monkeypatch):
     assert second_response.status_code == 400
     assert second_payload["success"] is False
     assert second_payload["message"] == "Usuario ja possui reserva pendente para este livro."
+
+
+def test_loan_creation_sets_default_dates(tmp_path, monkeypatch):
+    monkeypatch.setattr(services, "_today_iso", lambda: "2026-06-08")
+    monkeypatch.setattr(
+        services,
+        "_fetch_book",
+        lambda catalog_url, book_id: {
+            "id": book_id,
+            "titulo": "Livro com Datas",
+            "disponivel": True,
+        },
+    )
+    monkeypatch.setattr(
+        services, "_update_book_availability", lambda *args, **kwargs: None
+    )
+
+    app = create_app(
+        {"TESTING": True, "DB_PATH": str(tmp_path / "emprestimos.db")})
+    client = app.test_client()
+
+    response = client.post(
+        "/emprestimos",
+        json={"nome_usuario": "Luiz", "livro_id": "book-data-1"},
+    )
+    payload = response.get_json()
+
+    assert response.status_code == 201
+    assert payload["success"] is True
+    assert payload["data"]["data_emprestimo"] == "2026-06-08"
+    assert payload["data"]["data_prevista_devolucao"] == "2026-06-15"
+    assert payload["data"]["data_devolucao"] == ""
+
+
+def test_loan_creation_accepts_expected_return_date(tmp_path, monkeypatch):
+    monkeypatch.setattr(services, "_today_iso", lambda: "2026-06-08")
+    monkeypatch.setattr(
+        services,
+        "_fetch_book",
+        lambda catalog_url, book_id: {
+            "id": book_id,
+            "titulo": "Livro com Data Informada",
+            "disponivel": True,
+        },
+    )
+    monkeypatch.setattr(
+        services, "_update_book_availability", lambda *args, **kwargs: None
+    )
+
+    app = create_app(
+        {"TESTING": True, "DB_PATH": str(tmp_path / "emprestimos.db")})
+    client = app.test_client()
+
+    response = client.post(
+        "/emprestimos",
+        json={
+            "nome_usuario": "Fernando",
+            "livro_id": "book-data-2",
+            "data_prevista_devolucao": "2026-06-20",
+        },
+    )
+    payload = response.get_json()
+
+    assert response.status_code == 201
+    assert payload["success"] is True
+    assert payload["data"]["data_emprestimo"] == "2026-06-08"
+    assert payload["data"]["data_prevista_devolucao"] == "2026-06-20"
+    assert payload["data"]["data_devolucao"] == ""
+
+
+def test_loan_return_sets_return_date(tmp_path, monkeypatch):
+    dates = ["2026-06-08", "2026-06-10"]
+
+    monkeypatch.setattr(services, "_today_iso", lambda: dates.pop(0))
+    monkeypatch.setattr(
+        services,
+        "_fetch_book",
+        lambda catalog_url, book_id: {
+            "id": book_id,
+            "titulo": "Livro Devolvido com Data",
+            "disponivel": True,
+        },
+    )
+    monkeypatch.setattr(
+        services, "_update_book_availability", lambda *args, **kwargs: None
+    )
+
+    app = create_app(
+        {"TESTING": True, "DB_PATH": str(tmp_path / "emprestimos.db")})
+    client = app.test_client()
+
+    create_response = client.post(
+        "/emprestimos",
+        json={"nome_usuario": "Ana", "livro_id": "book-data-3"},
+    )
+    loan_id = create_response.get_json()["data"]["id"]
+
+    return_response = client.post(
+        "/devolucoes", json={"emprestimo_id": loan_id})
+    return_payload = return_response.get_json()
+
+    assert return_response.status_code == 200
+    assert return_payload["success"] is True
+    assert return_payload["data"]["status"] == STATUS_DEVOLVIDO
+    assert return_payload["data"]["data_emprestimo"] == "2026-06-08"
+    assert return_payload["data"]["data_prevista_devolucao"] == "2026-06-15"
+    assert return_payload["data"]["data_devolucao"] == "2026-06-10"
+
+
+def test_loan_creation_fails_when_expected_return_date_is_before_loan_date(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(services, "_today_iso", lambda: "2026-06-08")
+
+    app = create_app(
+        {"TESTING": True, "DB_PATH": str(tmp_path / "emprestimos.db")})
+    client = app.test_client()
+
+    response = client.post(
+        "/emprestimos",
+        json={
+            "nome_usuario": "Carlos",
+            "livro_id": "book-data-4",
+            "data_prevista_devolucao": "2026-06-01",
+        },
+    )
+    payload = response.get_json()
+
+    assert response.status_code == 400
+    assert payload["success"] is False
+    assert (
+        payload["message"]
+        == "Data prevista de devolucao nao pode ser anterior a data do emprestimo."
+    )
